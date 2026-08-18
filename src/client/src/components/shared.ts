@@ -496,6 +496,20 @@ export const formattedTextStyles = css`
   pre code { border: 0; padding: 0; background: transparent; }
   .code-copy-button { position: absolute; top: 6px; right: 6px; z-index: 1; display: inline-grid; place-items: center; width: 24px; height: 24px; border: 1px solid var(--pi-border); border-radius: 6px; background: var(--pi-surface); color: var(--pi-muted); padding: 0; font: 14px system-ui, sans-serif; line-height: 1; cursor: pointer; }
   .code-copy-button:hover, .code-copy-button:focus { color: var(--pi-text); border-color: var(--pi-accent); }
+  .custom-code-block { border: 1px solid var(--pi-border); border-radius: 8px; background: var(--pi-bg); overflow: hidden; }
+  .custom-code-block pre { border: 0; border-radius: 0; border-top: 1px solid var(--pi-border); margin: 0; }
+  .code-block-header { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: var(--pi-surface); border-bottom: 1px solid var(--pi-border); min-height: 32px; box-sizing: border-box; }
+  .code-block-title-group { display: flex; align-items: center; gap: 8px; }
+  .code-block-lang-label { font-weight: 600; color: var(--pi-text-secondary); text-transform: uppercase; font-size: 11px; letter-spacing: 0.5px; }
+  .code-block-view-toggle { display: inline-flex; border: 1px solid var(--pi-border); border-radius: 4px; overflow: hidden; background: var(--pi-bg); }
+  .code-block-view-btn { background: transparent; border: 0; color: var(--pi-muted); padding: 2px 8px; font: 11px system-ui, sans-serif; cursor: pointer; line-height: 1.4; }
+  .code-block-view-btn:hover { color: var(--pi-text); }
+  .code-block-view-btn.active { background: var(--pi-accent); color: var(--pi-bg); font-weight: 500; }
+  .code-block-actions { display: flex; align-items: center; gap: 6px; }
+  .custom-code-block .code-copy-button { position: static; width: 22px; height: 22px; font-size: 12px; }
+  .code-block-preview { padding: 12px; overflow: auto; background: var(--pi-bg); min-height: 40px; }
+  .code-block-preview svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+  .code-block-error { color: var(--pi-warning); font: 12px ui-monospace, monospace; padding: 8px; background: var(--pi-surface); border-radius: 4px; border: 1px solid var(--pi-warning); }
   blockquote { border-left: 3px solid var(--pi-border); padding-left: 10px; color: var(--pi-muted); }
   img { max-width: 100%; }
   a { color: var(--pi-accent); }

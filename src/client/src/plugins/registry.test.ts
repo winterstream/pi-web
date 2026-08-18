@@ -1357,6 +1357,73 @@ describe("PluginRegistry", () => {
     ]);
   });
 
+  it("collects code block renderer contributions and finds by language", async () => {
+    const registry = new PluginRegistry();
+    const mermaidRender = vi.fn();
+    await registry.register({
+      id: "diagrams",
+      plugin: {
+        apiVersion: 4,
+        name: "Diagrams",
+        activate: () => ({
+          contributions: {
+            codeBlockRenderers: [
+              { id: "mermaid-renderer", languages: ["Mermaid", "  mmd "], render: mermaidRender },
+            ],
+          },
+        }),
+      },
+    });
+
+    const renderers = registry.getCodeBlockRenderers();
+    expect(renderers).toHaveLength(1);
+    expect(renderers[0]).toMatchObject({
+      id: "diagrams:mermaid-renderer",
+      pluginId: "diagrams",
+      localId: "mermaid-renderer",
+      languages: ["mermaid", "mmd"],
+    });
+
+    expect(registry.findCodeBlockRenderer("mermaid")).toBe(renderers[0]);
+    expect(registry.findCodeBlockRenderer("MERMAID")).toBe(renderers[0]);
+    expect(registry.findCodeBlockRenderer("mmd")).toBe(renderers[0]);
+    expect(registry.findCodeBlockRenderer("python")).toBeUndefined();
+    expect(registry.findCodeBlockRenderer("")).toBeUndefined();
+  });
+
+  it("rejects code block renderers with invalid language definitions", async () => {
+    const registry = new PluginRegistry();
+    await expect(registry.register({
+      id: "invalid",
+      plugin: {
+        apiVersion: 4,
+        name: "Invalid",
+        activate: () => ({
+          contributions: {
+            codeBlockRenderers: [
+              { id: "empty-langs", languages: [], render: () => html`` },
+            ],
+          },
+        }),
+      },
+    })).rejects.toThrow("Code block renderer invalid:empty-langs must specify at least one language");
+
+    await expect(registry.register({
+      id: "invalid-2",
+      plugin: {
+        apiVersion: 4,
+        name: "Invalid 2",
+        activate: () => ({
+          contributions: {
+            codeBlockRenderers: [
+              { id: "blank-lang", languages: ["  "], render: () => html`` },
+            ],
+          },
+        }),
+      },
+    })).rejects.toThrow("Invalid language for code block renderer invalid-2:blank-lang");
+  });
+
   it("collects workspace label items in contribution order", async () => {
     const registry = new PluginRegistry();
     const workspace = testWorkspace();

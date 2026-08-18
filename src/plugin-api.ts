@@ -165,6 +165,7 @@ export interface PluginContributions {
   workspaceLabels?: WorkspaceLabelContribution[];
   themes?: ThemeContribution[];
   themePairs?: ThemePairContribution[];
+  codeBlockRenderers?: CodeBlockRendererContribution[];
 }
 
 export interface PluginMachine {
@@ -685,3 +686,27 @@ export interface ThemePairContribution {
   light: LocalContributionId;
   dark: LocalContributionId;
 }
+
+export interface CodeBlockRenderHost {
+  requestRender(): void;
+}
+
+export interface CodeBlockRenderContext {
+  /** The language identifier parsed from the fenced code block (e.g. "mermaid"). */
+  readonly language: string;
+  /** The raw code content within the code block. */
+  readonly code: string;
+  /** Optional code block info / metadata string if present on the fence. */
+  readonly meta?: string;
+  /** Host interface for requesting updates. */
+  readonly host: CodeBlockRenderHost;
+}
+
+export interface CodeBlockRendererContribution {
+  id: LocalContributionId;
+  /** Fenced code block languages this renderer handles (e.g. ["mermaid"]). Matched case-insensitively. */
+  languages: readonly string[];
+  /** Render callback producing a Lit TemplateResult, HTMLElement, or SVGElement. */
+  render: (context: CodeBlockRenderContext) => TemplateResult | HTMLElement | SVGElement;
+}
+

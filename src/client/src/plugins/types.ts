@@ -86,6 +86,7 @@ export interface PluginContributions {
   workspaceLabels?: WorkspaceLabelContribution[];
   themes?: ThemeContribution[];
   themePairs?: ThemePairContribution[];
+  codeBlockRenderers?: CodeBlockRendererContribution[];
 }
 
 export interface PluginMachine {
@@ -466,3 +467,27 @@ export interface QualifiedWorkspaceLabelContribution extends WorkspaceLabelContr
   localId: LocalContributionId;
   machineId?: string;
 }
+
+export interface CodeBlockRenderHost {
+  requestRender(): void;
+}
+
+export interface CodeBlockRenderContext {
+  readonly language: string;
+  readonly code: string;
+  readonly meta?: string;
+  readonly host: CodeBlockRenderHost;
+}
+
+export interface CodeBlockRendererContribution {
+  id: LocalContributionId;
+  languages: readonly string[];
+  render: (context: CodeBlockRenderContext) => TemplateResult | HTMLElement | SVGElement;
+}
+
+export interface QualifiedCodeBlockRendererContribution extends CodeBlockRendererContribution {
+  id: QualifiedContributionId;
+  pluginId: PluginId;
+  localId: LocalContributionId;
+}
+

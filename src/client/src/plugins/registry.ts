@@ -7,7 +7,7 @@ import type { PluginPromptEditor } from "../../../plugin-api";
 import { compareContentRenderers, contentRendererMatches, snapshotContentRenderer, type ContentRendererChoice, type RegisteredContentRenderer } from "./contentRenderers";
 import { createContentRenderingService, contentRenderingCapabilityToken } from "../formatting/contentRendering";
 import { requirePluginBackendRevision } from "../../../shared/pluginBackendProtocol";
-import type { ApplicationPanelContext, ApplicationPanelContribution, QualifiedApplicationPanelContribution, PiWebPluginRegistration, PiWebPluginRegistrationDeclaration, PluginAction, PluginActivationContext, PluginActivationResult, PluginCapability, PluginCapabilityProvision, PluginContributions, PluginRuntimeContext, PluginStartContext, QualifiedContributionId, QualifiedPluginAction, QualifiedThemeContribution, QualifiedThemePairContribution, QualifiedWorkspaceLabelContribution, QualifiedWorkspacePanelContribution, ThemeContribution, ThemePairContribution, WorkspaceInvalidation, WorkspaceLabelContext, WorkspaceLabelContribution, WorkspaceLabelItem, WorkspacePanelContext, WorkspacePanelContribution, WorkspacePluginBinding, WorkspaceResource } from "./types";
+import type { ApplicationPanelContext, ApplicationPanelContribution, CodeBlockRendererContribution, QualifiedApplicationPanelContribution, QualifiedCodeBlockRendererContribution, PiWebPluginRegistration, PiWebPluginRegistrationDeclaration, PluginAction, PluginActivationContext, PluginActivationResult, PluginCapability, PluginCapabilityProvision, PluginContributions, PluginRuntimeContext, PluginStartContext, QualifiedContributionId, QualifiedPluginAction, QualifiedThemeContribution, QualifiedThemePairContribution, QualifiedWorkspaceLabelContribution, QualifiedWorkspacePanelContribution, ThemeContribution, ThemePairContribution, WorkspaceInvalidation, WorkspaceLabelContext, WorkspaceLabelContribution, WorkspaceLabelItem, WorkspacePanelContext, WorkspacePanelContribution, WorkspacePluginBinding, WorkspaceResource } from "./types";
 
 const idPattern = /^[a-z][a-z0-9.-]*$/u;
 const localIdPattern = /^[a-z][a-z0-9.-]*$/u;
@@ -89,6 +89,7 @@ interface PreparedPluginContributions {
   readonly workspaceLabels: readonly QualifiedWorkspaceLabelContribution[];
   readonly themes: readonly QualifiedThemeContribution[];
   readonly themePairs: readonly QualifiedThemePairContribution[];
+  readonly codeBlockRenderers: readonly QualifiedCodeBlockRendererContribution[];
 }
 
 interface InternalCapabilityProvision {
@@ -191,6 +192,7 @@ export class PluginRegistry {
   private readonly workspaceLabels: QualifiedWorkspaceLabelContribution[] = [];
   private readonly themes: QualifiedThemeContribution[] = [];
   private readonly themePairs: QualifiedThemePairContribution[] = [];
+  private readonly codeBlockRenderers: QualifiedCodeBlockRendererContribution[] = [];
   private readonly pluginIds = new Set<string>();
   private readonly gatewayPluginIds = new Set<string>();
   private readonly gatewayMachineSpecificPluginIds = new Set<string>();
@@ -498,7 +500,10 @@ export class PluginRegistry {
     const themePairs = registration.machineId === undefined
       ? (contributions.themePairs ?? []).map((pair) => this.qualifyThemePair(runtimePluginId, pair, contributionIds))
       : [];
-    return Object.freeze({ ids: contributionIds, contentRenderers, actions, messageActions, applicationPanels, workspacePanels, workspaceLabels, themes, themePairs });
+    const codeBlockRenderers = registration.machineId === undefined
+      ? (contributions.codeBlockRenderers ?? []).map((renderer) => this.qualifyCodeBlockRenderer(runtimePluginId, renderer, contributionIds))
+      : [];
+    return Object.freeze({ ids: contributionIds, contentRenderers, actions, messageActions, applicationPanels, workspacePanels, workspaceLabels, themes, themePairs, codeBlockRenderers });
   }
 
   private dependencyFailure(
@@ -610,6 +615,7 @@ export class PluginRegistry {
     this.workspaceLabels.push(...staged.contributions.workspaceLabels);
     this.themes.push(...staged.contributions.themes);
     this.themePairs.push(...staged.contributions.themePairs);
+    this.codeBlockRenderers.push(...staged.contributions.codeBlockRenderers);
     this.activeCapabilitiesByRegistration.set(staged.registration.id, new Map(staged.provisions.map((provision) => [provision.key, provision])));
     if (hostSnapshots.length > 0) {
       this.hostCapabilitySnapshotsByRegistration.set(staged.registration.id, new Map(hostSnapshots.map((snapshot) => [snapshot.key, snapshot])));
@@ -833,6 +839,16 @@ export class PluginRegistry {
       .sort((left, right) => (left.order ?? 1000) - (right.order ?? 1000) || left.name.localeCompare(right.name));
   }
 
+  getCodeBlockRenderers(): readonly QualifiedCodeBlockRendererContribution[] {
+    return this.codeBlockRenderers;
+  }
+
+  findCodeBlockRenderer(language: string): QualifiedCodeBlockRendererContribution | undefined {
+    const normalized = language.trim().toLowerCase();
+    if (normalized === "") return undefined;
+    return this.codeBlockRenderers.find((renderer) => renderer.languages.includes(normalized));
+  }
+
   getWorkspaceLabelItems(context: WorkspaceLabelContext): WorkspaceLabelItem[] {
     return [...this.workspaceLabels]
       .sort((left, right) => (left.order ?? 1000) - (right.order ?? 1000) || left.id.localeCompare(right.id))
@@ -971,6 +987,33 @@ export class PluginRegistry {
       localId: pair.id,
       light: this.qualifyReference(pluginId, pair.light),
       dark: this.qualifyReference(pluginId, pair.dark),
+    };
+  }
+
+  private qualifyCodeBlockRenderer(
+    pluginId: string,
+    renderer: CodeBlockRendererContribution,
+    contributionIds: Set<QualifiedContributionId>,
+  ): QualifiedCodeBlockRendererContribution {
+    const id = this.qualify(pluginId, renderer.id, contributionIds);
+    if (!Array.isArray(renderer.languages) || renderer.languages.length === 0) {
+      throw new Error(`Code block renderer ${id} must specify at least one language`);
+    }
+    const languages = renderer.languages.map((lang) => {
+      if (typeof lang !== "string" || lang.trim() === "") {
+        throw new Error(`Invalid language for code block renderer ${id}: ${String(lang)}`);
+      }
+      return lang.trim().toLowerCase();
+    });
+    if (typeof renderer.render !== "function") {
+      throw new Error(`Code block renderer ${id} must provide a render function`);
+    }
+    return {
+      ...renderer,
+      id,
+      pluginId,
+      localId: renderer.id,
+      languages: Object.freeze(languages),
     };
   }
 

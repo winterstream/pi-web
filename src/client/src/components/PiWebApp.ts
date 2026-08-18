@@ -38,6 +38,7 @@ import { CLASSIC_THEME_ID, applyPiWebTheme, clearStoredThemePreference, effectiv
 import { corePlugin } from "../plugins/core";
 import { themePackPlugin } from "../plugins/themes";
 import { loadExternalPlugins, type ExternalPluginLoadResult } from "../plugins/external";
+import { setCodeBlockRendererResolver } from "../plugins/codeBlockRenderers";
 import { publicPluginSelection } from "../plugins/publicContext";
 import type { DisplayedMessageActionAvailabilityContext, MessageActionAvailabilityContext, MessageActionContext, MessageActionResult } from "../../../plugin-api";
 import { messageActionMessage } from "../plugins/messageActions";
@@ -502,6 +503,7 @@ export class PiWebApp extends LitElement {
 
   override connectedCallback(): void {
     super.connectedCallback();
+    setCodeBlockRendererResolver((language) => this.plugins.findCodeBlockRenderer(language));
     this.unreadConnected = true;
     window.addEventListener("popstate", this.onPopState);
     this.browserResume.connect();
@@ -520,6 +522,7 @@ export class PiWebApp extends LitElement {
   }
 
   override disconnectedCallback(): void {
+    setCodeBlockRendererResolver(() => undefined);
     this.unreadConnected = false;
     this.committedChatIdentity = undefined;
     this.readyChatIdentity = undefined;
