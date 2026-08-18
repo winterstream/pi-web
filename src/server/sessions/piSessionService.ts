@@ -439,7 +439,8 @@ export interface PiSessionManagerGateway {
    * `resolveSessionFile`.
    */
   listAll(): Promise<PiSessionListEntry[]>;
-  open(path: string): PiSessionManager;
+  /** Open a persisted session, overriding a missing header cwd with its selected project cwd. */
+  open(path: string, cwdOverride?: string): PiSessionManager;
 }
 
 interface PiExtensionError {
@@ -2185,7 +2186,7 @@ export class PiSessionService implements SessionRouteService {
     const childSessionFile = link.childSessionFile;
     if (childSessionFile !== undefined) {
       try {
-        return canonicalizeStoredCwd(this.sessionManager.open(childSessionFile).getCwd());
+        return canonicalizeStoredCwd(this.sessionManager.open(childSessionFile, link.cwd).getCwd());
       } catch (error: unknown) {
         throw new Error("Could not resolve cwd for verified tracked sub-session", { cause: error });
       }
@@ -2316,7 +2317,7 @@ export class PiSessionService implements SessionRouteService {
 
     if (link.childSessionFile !== undefined) {
       if (!(await sessionFileHeaderMatches(link.childSessionFile, { sessionId, parentSessionFile: link.parentSessionFile }))) throw new Error("Session not found");
-      const sessionManager = this.sessionManager.open(link.childSessionFile);
+      const sessionManager = this.sessionManager.open(link.childSessionFile, link.cwd);
       return (await this.create(sessionManager, link.cwd ?? sessionManager.getCwd())).runtime.session;
     }
 
@@ -2390,11 +2391,13 @@ export class PiSessionService implements SessionRouteService {
 
     const parentSessionFile = link.parentSessionFile;
     if (parentSessionFile === undefined) throw new Error(`Parent session ${parentSessionId} is not available for subsession notification`);
-    if ((await readSessionHeaderSummary(parentSessionFile))?.id !== parentSessionId) {
+    const parentHeader = await readSessionHeaderSummary(parentSessionFile);
+    if (parentHeader?.id !== parentSessionId) {
       throw new Error(`Parent session ${parentSessionId} is not available for subsession notification`);
     }
-    const sessionManager = this.sessionManager.open(parentSessionFile);
-    return (await this.create(sessionManager, sessionManager.getCwd())).runtime.session;
+    const parentCwd = nonEmptyString(parentHeader.cwd) ?? link.cwd;
+    const sessionManager = this.sessionManager.open(parentSessionFile, parentCwd);
+    return (await this.create(sessionManager, parentCwd ?? sessionManager.getCwd())).runtime.session;
   }
 
   /**
@@ -3756,7 +3759,7 @@ export class PiSessionService implements SessionRouteService {
       return this.openExistingSession(
         archived.sessionId,
         archived.cwd,
-        () => this.sessionManager.open(archivePath),
+        () => this.sessionManager.open(archivePath, archived.cwd),
         { notifications: "disabled" },
       );
     }
@@ -3767,7 +3770,7 @@ export class PiSessionService implements SessionRouteService {
     // the listing would let an in-flight listing serialize unrelated sends.
     const match = await this.sessionManager.resolveSessionFile(ref.cwd, ref.id);
     if (!match) throw new Error("Session not found");
-    return this.openExistingSession(match.id, match.cwd, () => this.sessionManager.open(match.path), options);
+    return this.openExistingSession(match.id, match.cwd, () => this.sessionManager.open(match.path, ref.cwd), options);
   }
 
   private openExistingSession(

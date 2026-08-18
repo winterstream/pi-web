@@ -130,6 +130,22 @@ describe("Pi session manager gateway", () => {
     }
   });
 
+  it("opens a session with the selected project cwd when its header has none", async () => {
+    const sharedSessionDir = join(tempDir, "shared-sessions");
+    const sessionPath = await writeNamedSessionFile(sharedSessionDir, "legacy-session.jsonl", { id: "legacy-session" });
+    const gateway = createPiSessionManagerGateway(piProfileOptions({ PI_CODING_AGENT_SESSION_DIR: sharedSessionDir }));
+
+    expect(gateway.open(sessionPath, cwd).getCwd()).toBe(cwd);
+  });
+
+  it("lists a legacy session under the selected project when its header has no cwd", async () => {
+    const sharedSessionDir = join(tempDir, "shared-sessions");
+    await writeNamedSessionFile(sharedSessionDir, "legacy-session.jsonl", { id: "legacy-session" });
+    const gateway = createPiSessionManagerGateway(piProfileOptions({ PI_CODING_AGENT_SESSION_DIR: sharedSessionDir }));
+
+    await expect(gateway.list(cwd)).resolves.toEqual([expect.objectContaining({ id: "legacy-session", cwd })]);
+  });
+
   it("lists only sessions for the requested cwd when a custom Pi sessionDir is shared", async () => {
     const sharedSessionDir = join(tempDir, "shared-sessions");
     const otherCwd = join(tempDir, "other-workspace");
@@ -545,11 +561,11 @@ describe("gateway session-file resolution by id", () => {
     await expect(resolveSessionFileInDir(sharedSessionDir, cwd, "elsewhere", readSessionHeaderSummary)).resolves.toBeUndefined();
   });
 
-  it("ignores sessions whose header has no cwd, like a listing would", async () => {
+  it("uses the requested project cwd when a session header has no cwd", async () => {
     const sharedSessionDir = join(tempDir, "shared-sessions");
-    await writeNamedSessionFile(sharedSessionDir, "2026-01-01T00-00-00-000Z_legacy.jsonl", { id: "legacy" });
+    const sessionPath = await writeNamedSessionFile(sharedSessionDir, "2026-01-01T00-00-00-000Z_legacy.jsonl", { id: "legacy" });
 
-    await expect(resolveSessionFileInDir(sharedSessionDir, cwd, "legacy", readSessionHeaderSummary)).resolves.toBeUndefined();
+    await expect(resolveSessionFileInDir(sharedSessionDir, cwd, "legacy", readSessionHeaderSummary)).resolves.toEqual({ id: "legacy", cwd, path: sessionPath });
   });
 
   it("canonicalizes the header cwd it reports", async () => {

@@ -296,7 +296,7 @@ describe("PiSessionService", () => {
           finalText: "finished",
           messageCount: 1,
         });
-        expect(open).toHaveBeenCalledWith(childFile);
+        expect(open).toHaveBeenCalledWith(childFile, "/workspace-feature");
         await service.dispose();
       } finally {
         await rm(tempDir, { recursive: true, force: true });
@@ -484,7 +484,7 @@ describe("PiSessionService", () => {
 
         expect(parent.calls.sendCustomMessage[0]?.message.content).toContain("Subsession child-1 stopped working");
         expect(delegationCapabilities).toEqual([false, true]);
-        expect(open).toHaveBeenCalledWith(parentFile);
+        expect(open).toHaveBeenCalledWith(parentFile, "/workspace");
         await service.dispose();
       } finally {
         await rm(tempDir, { recursive: true, force: true });
@@ -555,7 +555,7 @@ describe("PiSessionService", () => {
         });
 
         expect(fork.calls.sendCustomMessage).toHaveLength(0);
-        expect(open).toHaveBeenCalledWith(parentFile);
+        expect(open).toHaveBeenCalledWith(parentFile, "/workspace");
         await service.dispose();
       } finally {
         await rm(tempDir, { recursive: true, force: true });
@@ -695,7 +695,7 @@ describe("PiSessionService", () => {
         });
         const read = await service.readSubsession("parent-1", "child-1", { roles: ["assistant"] }, parentFile);
         expect(read.entries[0]?.parts[0]).toMatchObject({ kind: "text", text: "original child result" });
-        expect(open).toHaveBeenCalledWith(originalChildFile);
+        expect(open).toHaveBeenCalledWith(originalChildFile, "/workspace-feature");
         await service.dispose();
       } finally {
         await rm(tempDir, { recursive: true, force: true });
@@ -773,7 +773,7 @@ describe("PiSessionService", () => {
 
         expect(copiedParent.calls.sendCustomMessage).toHaveLength(0);
         expect(parent.calls.sendCustomMessage[0]?.message.content).toContain("Subsession child-1 stopped working");
-        expect(open).toHaveBeenCalledWith(parentFile);
+        expect(open).toHaveBeenCalledWith(parentFile, "/workspace");
         await service.dispose();
       } finally {
         await rm(tempDir, { recursive: true, force: true });

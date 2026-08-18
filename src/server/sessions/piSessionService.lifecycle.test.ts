@@ -539,7 +539,7 @@ describe("PiSessionService lifecycle, listing, and reload", () => {
 
     expect(page.messages).toEqual([{ role: "user", content: "resolved directly" }]);
     expect(resolveSessionFile).toHaveBeenCalledWith("/workspace", sessionId.slice(0, 6));
-    expect(open).toHaveBeenCalledWith(`/sessions/${sessionId}.jsonl`);
+    expect(open).toHaveBeenCalledWith(`/sessions/${sessionId}.jsonl`, "/workspace");
     expect(list).not.toHaveBeenCalled();
     await service.dispose();
   });
@@ -557,11 +557,12 @@ describe("PiSessionService lifecycle, listing, and reload", () => {
     const sessionId = "abc123";
     const sessionDir = await mkdtemp(join(tmpdir(), "pi-web-exact-id-"));
     const workspace = await mkdtemp(join(tmpdir(), "pi-web-exact-id-workspace-"));
-    const header = (id: string) =>
-      `${JSON.stringify({ type: "session", version: 3, id, timestamp: "2026-01-01T00:00:00.000Z", cwd: workspace })}\n`;
+    const header = (id: string, sessionCwd?: string) =>
+      `${JSON.stringify({ type: "session", version: 3, id, timestamp: "2026-01-01T00:00:00.000Z", ...(sessionCwd === undefined ? {} : { cwd: sessionCwd }) })}\n`;
     const exactPath = join(sessionDir, `2026-01-01T00-00-00-000Z_${sessionId}.jsonl`);
+    // The selected project supplies the cwd for this legacy header.
     await writeFile(exactPath, header(sessionId), "utf8");
-    await writeFile(join(sessionDir, `2026-01-02T00-00-00-000Z_${sessionId}-extended.jsonl`), header(`${sessionId}-extended`), "utf8");
+    await writeFile(join(sessionDir, `2026-01-02T00-00-00-000Z_${sessionId}-extended.jsonl`), header(`${sessionId}-extended`, workspace), "utf8");
 
     const fake = fakeRuntime(sessionId, {
       sessionManager: fakeSessionManager(workspace, {
@@ -595,7 +596,7 @@ describe("PiSessionService lifecycle, listing, and reload", () => {
     const page = await service.messages(sessionRef(sessionId, workspace));
 
     expect(page.messages).toEqual([{ role: "user", content: "exact session" }]);
-    expect(open).toHaveBeenCalledWith(exactPath);
+    expect(open).toHaveBeenCalledWith(exactPath, workspace);
     await service.dispose();
     await rm(sessionDir, { recursive: true, force: true });
     await rm(workspace, { recursive: true, force: true });

@@ -98,10 +98,11 @@ class SettingsAwarePiSessionManagerGateway implements PiSessionManagerGateway {
     // Lightweight streaming summaries instead of the SDK's full-transcript
     // listing: same fields, but message bodies are never parsed once the first
     // user message is found. The cross-project cleanup listing (listAll) keeps
-    // the SDK path.
+    // the SDK path. Older session headers may omit cwd. The selected project is
+    // the only available authority for those files, so associate them here.
     const sessions = (await this.summaryScanner.scanSessionSummariesInDir(resolution.sessionDir)).map((session) => ({
       ...session,
-      cwd: canonicalizeStoredCwd(session.cwd),
+      cwd: canonicalizeStoredCwd(session.cwd === "" ? cwd : session.cwd),
     }));
     return filterSessionsForCwd(sessions, cwd);
   }
@@ -188,8 +189,8 @@ class SettingsAwarePiSessionManagerGateway implements PiSessionManagerGateway {
     return uniqueSessionsByPath([...defaultSessions, ...envSessions]);
   }
 
-  open(path: string): PiSessionManager {
-    return SessionManager.open(path, dirname(path));
+  open(path: string, cwdOverride?: string): PiSessionManager {
+    return SessionManager.open(path, dirname(path), cwdOverride);
   }
 }
 
@@ -333,14 +334,15 @@ export function filterSessionsForCwd(sessions: readonly PiSessionListEntry[], cw
  * verification (a copy whose header holds a different session) do not end the
  * search: the remaining files are checked too, so sessions in renamed or
  * hand-named files still resolve. Headers decide: a file whose header id or cwd
- * does not match is not the session.
+ * does not match is not the session. A missing header cwd is associated with
+ * the requested project cwd, matching the listing fallback for legacy files.
  *
  * Among matches, an exact header id wins over a prefix match wherever it
  * appears. Ambiguous prefix candidates are considered in two buckets: filename
  * matches before remaining files, with each bucket sorted by the creation time
  * embedded in SDK-style names (see `byNewestEmbeddedTimestamp`).
  *
- * The header's cwd is returned canonicalized, matching what `list` reports.
+ * The returned cwd is canonicalized, matching what `list` reports.
  */
 export async function resolveSessionFileInDir(
   sessionDir: string,
@@ -360,18 +362,16 @@ export async function resolveSessionFileInDir(
   // A prefix match is only provisional: an exact header id wins over it
   // wherever it appears, so the search continues after one is found.
   let prefixMatch: ResolvedSessionFile | undefined;
+  const resolvedCwd = canonicalizeStoredCwd(cwd);
   // Filename matches first; the remaining files follow so a renamed file still
   // resolves when every filename candidate fails header verification.
   for (const sessionFile of [...fileNameMatches, ...remainingFiles]) {
     const header = await readHeader(sessionFile);
-    if (header?.cwd === undefined) continue;
-    if (!cwdPathsEqual(header.cwd, cwd)) continue;
-    if (header.id === sessionId) {
-      return { id: header.id, cwd: canonicalizeStoredCwd(header.cwd), path: sessionFile };
-    }
-    if (prefixMatch === undefined && header.id.startsWith(sessionId)) {
-      prefixMatch = { id: header.id, cwd: canonicalizeStoredCwd(header.cwd), path: sessionFile };
-    }
+    if (header === undefined) continue;
+    if (header.cwd !== undefined && !cwdPathsEqual(header.cwd, cwd)) continue;
+    const session = { id: header.id, cwd: header.cwd === undefined ? resolvedCwd : canonicalizeStoredCwd(header.cwd), path: sessionFile };
+    if (header.id === sessionId) return session;
+    if (prefixMatch === undefined && header.id.startsWith(sessionId)) prefixMatch = session;
   }
   return prefixMatch;
 }
