@@ -198,7 +198,7 @@ export class WorkspaceFileViewer extends LitElement {
     if (file.size === 0) return this.renderStatus("This file is empty.");
     return html`
       ${file.truncated ? html`<p class="preview-note" role="status">Raw source is truncated. Use Download for the complete file.</p>` : null}
-      <pi-web-files-code-viewer .content=${file.content} .language=${file.language}></pi-web-files-code-viewer>
+      <pi-web-files-code-viewer .content=${file.content} .language=${file.language}><pre class="source-fallback">${file.content}</pre></pi-web-files-code-viewer>
     `;
   }
 
@@ -354,6 +354,7 @@ export class WorkspaceFileViewer extends LitElement {
       .viewer-mode button[aria-pressed="true"] { border-color: var(--pi-accent); background: var(--pi-selection-bg); }
       .viewer-mode button:focus-visible, .preview-state button:focus-visible, a:focus-visible { outline: 2px solid var(--pi-accent); outline-offset: 1px; }
       pi-web-files-code-viewer { flex: 1 1 auto; min-height: 0; }
+      .source-fallback { box-sizing: border-box; height: 100%; min-height: 0; margin: 0; overflow: auto; padding: 8px; color: var(--pi-text); background: var(--pi-bg); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.45; white-space: pre; }
       .markdown-preview { flex: 1 1 auto; min-height: 0; box-sizing: border-box; overflow: auto; padding: 16px; }
       .preview-note { flex: 0 0 auto; margin: 0; border-bottom: 1px solid var(--pi-border-muted); background: var(--pi-surface); color: var(--pi-muted); padding: 7px 10px; font-size: 12px; }
       .image-preview { flex: 1 1 auto; min-height: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 16px; }

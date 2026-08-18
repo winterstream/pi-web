@@ -3,6 +3,9 @@ dist/
 .env
 .DS_Store
 *.log
+
+# Local agent task notes.
+/.agent/
 .playwright-cli/
 
 # Local plugin development sandboxes. Symlink these into ~/.pi-web/plugins/<plugin-id>.

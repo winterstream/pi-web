@@ -29,7 +29,10 @@ export class FilesCodeViewer extends LitElement {
   }
 
   override render() {
-    return html`<div class="host"></div>`;
+    return html`
+      <div class="host" ?hidden=${this.view === undefined}></div>
+      ${this.view === undefined ? html`<slot><pre class="source-fallback">${this.content}</pre></slot>` : null}
+    `;
   }
 
   private async recreateEditor(): Promise<void> {
@@ -54,11 +57,26 @@ export class FilesCodeViewer extends LitElement {
         ],
       }),
     });
+    this.requestUpdate();
   }
 
   static override styles = css`
     :host { display: block; min-height: 0; height: 100%; }
     .host { height: 100%; min-height: 0; overflow: auto; }
+    .source-fallback {
+      box-sizing: border-box;
+      height: 100%;
+      min-height: 0;
+      margin: 0;
+      overflow: auto;
+      padding: 8px;
+      color: var(--pi-text);
+      background: var(--pi-bg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.45;
+      white-space: pre;
+    }
   `;
 }
 

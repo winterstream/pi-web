@@ -285,6 +285,18 @@ describe("workspace-file-viewer", () => {
     expect(viewer.shadowRoot?.querySelector("pi-web-files-code-viewer")).not.toBeNull();
   });
 
+  it("shows plain source fallback while the syntax viewer loads", async () => {
+    const unknownSource = "let unknown = 42;\nconsole.log(unknown);";
+    const file = textFile("code.custom", unknownSource, { language: "custom-format" });
+    const viewer = await mountViewer(file);
+    await viewer.updateComplete;
+    const codeViewer = requiredElement(viewer.shadowRoot?.querySelector<HTMLElement & { updateComplete: Promise<boolean> }>("pi-web-files-code-viewer"), "custom-language code viewer");
+    expect(requiredElement(codeViewer.querySelector<HTMLPreElement>(".source-fallback"), "source fallback").textContent).toBe(unknownSource);
+    expect(viewer.shadowRoot?.querySelector("widget, script")).toBeNull();
+    await codeViewer.updateComplete;
+    expect(codeViewer.textContent).toContain(unknownSource);
+  });
+
   it("opens Markdown as literal raw source and renders it through the safe renderer on request", async () => {
     const source = `# Rendered\n\n<script>alert(1)</script>\n\n![remote](https://attacker.test/pixel.png)\n\n[Docs](https://example.test/docs)`;
     const file = textFile("README.md", source, { mediaType: "markdown", language: "markdown" });
