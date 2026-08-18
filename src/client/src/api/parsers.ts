@@ -501,6 +501,7 @@ function parsePendingExtensionDialog(value: unknown): PendingExtensionDialog {
     askedAt: requireNonEmptyString(record, "askedAt"),
     ...optionalField("timeoutAt", optionalNonEmptyString(record, "timeoutAt")),
     runScoped: requireBoolean(record, "runScoped"),
+    ...optionalField("treeNavigationId", optionalBoundedNonEmptyString(record, "treeNavigationId", EXTENSION_DIALOG_ID_MAX_LENGTH)),
   };
 }
 

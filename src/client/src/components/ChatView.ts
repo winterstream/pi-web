@@ -224,6 +224,8 @@ export class ChatView extends LitElement {
   @property({ attribute: false }) askDraftSessionId = "";
   @property({ attribute: false }) onSubmitAsk?: (askId: string, submission: AskUserSubmission) => void | Promise<void>;
   @property({ attribute: false }) pendingDialogs: PendingExtensionDialog[] = [];
+  /** The open dialog currently promoted to the root tree overlay, if any. */
+  @property({ attribute: false }) promotedDialogId?: string;
   @property({ attribute: false }) closedDialogs: ClosedExtensionDialog[] = [];
   @property({ attribute: false }) onAnswerDialog?: ExtensionDialogAnswerCallback;
   @property({ attribute: false }) onCancelDialog?: ExtensionDialogCancelCallback;
@@ -785,6 +787,7 @@ export class ChatView extends LitElement {
 
   private renderExtensionDialogs() {
     const open = this.pendingDialogs[0];
+    const openIsPromoted = open?.dialogId === this.promotedDialogId;
     if (open === undefined && this.closedDialogs.length === 0) return null;
     const queuedCount = this.pendingDialogs.length - 1;
     return html`
@@ -800,7 +803,7 @@ export class ChatView extends LitElement {
           ></extension-dialog-card>
         `,
       )}
-      ${open === undefined ? null : html`
+      ${open === undefined || openIsPromoted ? null : html`
         <extension-dialog-card
           class="open-dialog-card"
           data-scroll-anchor-id=${`dialog:${open.dialogId}`}

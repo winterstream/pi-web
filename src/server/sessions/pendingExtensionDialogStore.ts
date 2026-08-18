@@ -33,6 +33,8 @@ export interface PendingExtensionDialogOpenInput {
   timeoutMs?: number | undefined;
   /** True when opened while a run is in flight; run-scoped dialogs are settled on `agent_end`. */
   runScoped: boolean;
+  /** Session-tree navigation ownership, when this dialog was opened by one. */
+  treeNavigationId?: string | undefined;
 }
 
 /** Why a dialog was closed without an answer. `"answered"` is {@link answer}'s reason, not a cancel reason. */
@@ -102,6 +104,7 @@ export class PendingExtensionDialogStore {
       askedAt: now.toISOString(),
       ...timeoutField(input.timeoutMs, now),
       runScoped: input.runScoped,
+      ...optionalId(input.treeNavigationId, "treeNavigationId"),
     };
     const dialogs = this.openBySessionId.get(sessionId) ?? new Map<string, PendingExtensionDialog>();
     if (dialogs.has(dialog.dialogId)) {
@@ -239,6 +242,10 @@ function requireId(value: string, field: string): string {
   if (value.trim() === "") throw new PendingExtensionDialogValidationError(`${field} must not be empty`);
   if (value.length > EXTENSION_DIALOG_ID_MAX_LENGTH) throw new PendingExtensionDialogValidationError(`${field} exceeds its length limit`);
   return value;
+}
+
+function optionalId(value: string | undefined, field: string): Pick<PendingExtensionDialog, "treeNavigationId"> | object {
+  return value === undefined ? {} : { treeNavigationId: requireId(value, field) };
 }
 
 function requireText(value: string, field: string): string {

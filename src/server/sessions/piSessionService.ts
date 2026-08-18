@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
@@ -453,6 +454,11 @@ interface PiExtensionBindings {
   uiContext?: ExtensionUIContext;
   mode?: "rpc";
   onError?: (error: PiExtensionError) => void;
+}
+
+interface TreeNavigationDialogContext {
+  session: PiAgentSession;
+  treeNavigationId: string;
 }
 
 export interface PiAgentSession {
@@ -1184,6 +1190,9 @@ export class PiSessionService implements SessionRouteService {
   private readonly unpersistedTreeBranchLeaves = new WeakMap<PiAgentSession, string | null>();
   /** Latest prepared text belongs to the session, never to a browser's unsent draft. */
   private readonly suggestedInputs = new Map<string, string>();
+  /** Operation id visible only to dialogs opened by the active navigation. */
+  private readonly activeTreeNavigationIds = new WeakMap<PiAgentSession, string>();
+  private readonly treeNavigationDialogContext = new AsyncLocalStorage<TreeNavigationDialogContext>();
   /** Counts async operations that may append an entry before they settle. */
   private readonly sessionEntryMutationCounts = new WeakMap<PiAgentSession, number>();
   /** Exempt only a command's own prompt receipt while it invokes guarded session control. */
@@ -1444,6 +1453,7 @@ export class PiSessionService implements SessionRouteService {
     this.clearUnreadPublicationRetry();
     clearInterval(this.heartbeat);
     this.clearCompactionDrainTimers();
+    for (const active of new Set(this.active.values())) this.invalidateTreeNavigation(active.runtime.session);
     // Same startup-park hazard as closeActive(): settle `session_start` dialogs
     // of sessions still binding extensions before awaiting their pending opens.
     for (const sessionId of this.startupSessions.keys()) this.endSessionExtensionDialogs(sessionId);
@@ -1963,6 +1973,8 @@ export class PiSessionService implements SessionRouteService {
     // A pre-aborted signal dismisses the dialog before it ever opens.
     if (signal?.aborted === true) return extensionDialogCancelValue(request.kind);
     const timeoutMs = effectiveExtensionDialogTimeoutMs(opts?.timeout, this.extensionDialogsTimeoutMs);
+    const treeNavigationId = this.treeNavigationIdForDialog(session);
+    if (treeNavigationId === null) return extensionDialogCancelValue(request.kind);
     const dialog = this.pendingExtensionDialogStore.open({
       sessionId: session.sessionId,
       kind: request.kind,
@@ -1972,6 +1984,7 @@ export class PiSessionService implements SessionRouteService {
       ...(request.placeholder === undefined ? {} : { placeholder: request.placeholder }),
       ...(timeoutMs === undefined ? {} : { timeoutMs }),
       runScoped: session.isStreaming,
+      ...(treeNavigationId === undefined ? {} : { treeNavigationId }),
     });
     this.events.publish(session.sessionId, { type: "dialog.opened", dialog });
     this.publishStatus(session);
@@ -1982,6 +1995,13 @@ export class PiSessionService implements SessionRouteService {
         if (this.closeExtensionDialogFromTrigger(session.sessionId, dialog.dialogId, reason)) this.publishStatusForSessionId(session.sessionId);
       },
     });
+  }
+
+  private treeNavigationIdForDialog(session: PiAgentSession): string | null | undefined {
+    const context = this.treeNavigationDialogContext.getStore();
+    if (context?.session !== session) return undefined;
+    const activeId = this.activeTreeNavigationIds.get(session);
+    return activeId === context.treeNavigationId ? activeId : null;
   }
 
   /**
@@ -1996,6 +2016,21 @@ export class PiSessionService implements SessionRouteService {
     this.publishDialogClosed(sessionId, result.outcome);
     this.dialogWaiters.settleWithCancelValue(dialogId);
     return true;
+  }
+
+  /**
+   * Atomically disarm tree-dialog ownership and settle every record already
+   * opened by that navigation. Teardown callers must do this before awaiting
+   * anything that could let the parked extension continuation resume.
+   */
+  private invalidateTreeNavigation(session: PiAgentSession, expectedTreeNavigationId?: string): void {
+    const treeNavigationId = this.activeTreeNavigationIds.get(session);
+    if (treeNavigationId === undefined || (expectedTreeNavigationId !== undefined && treeNavigationId !== expectedTreeNavigationId)) return;
+    this.activeTreeNavigationIds.delete(session);
+    for (const dialog of this.pendingExtensionDialogStore.pendingDialogs(session.sessionId)) {
+      if (dialog.treeNavigationId !== treeNavigationId) continue;
+      this.closeExtensionDialogFromTrigger(session.sessionId, dialog.dialogId, "aborted");
+    }
   }
 
   /**
@@ -2021,6 +2056,8 @@ export class PiSessionService implements SessionRouteService {
    * disposed, so those Promises would otherwise never settle.
    */
   private endSessionExtensionDialogs(sessionId: string): void {
+    const session = this.active.get(sessionId)?.runtime.session ?? this.startupSessions.get(sessionId);
+    if (session !== undefined) this.invalidateTreeNavigation(session);
     let closedAny = false;
     for (const dialog of this.pendingExtensionDialogStore.pendingDialogs(sessionId)) {
       closedAny = this.closeExtensionDialogFromTrigger(sessionId, dialog.dialogId, "session-ended") || closedAny;
@@ -2914,11 +2951,15 @@ export class PiSessionService implements SessionRouteService {
     // Acquire synchronously after the active-work check. No leaf-producing work
     // may enter this runtime until Pi's potentially asynchronous summary settles.
     this.treeNavigations.add(session);
+    let treeNavigationId: string | undefined;
     try {
       const oldLeafId = session.sessionManager.getLeafId();
       if (oldLeafId !== expectedLeafId) {
         throw new Error("The session changed since /tree was opened. Reopen /tree and try again.");
       }
+      treeNavigationId = randomUUID();
+      const activeTreeNavigationId = treeNavigationId;
+      this.activeTreeNavigationIds.set(session, activeTreeNavigationId);
 
       if (retainCheckpoint) targetId = messageHistoryTargetId(session.sessionManager.getBranch(), targetId);
       const checkpointTail = retainCheckpoint ? session.sessionManager.getBranch().find(
@@ -2935,29 +2976,35 @@ export class PiSessionService implements SessionRouteService {
       );
       this.publishActivity(session, options.summarize === true ? "summarizing branch" : "navigating session tree", "active");
       this.publishStatus(session);
-      let result = retainCustomMessage
-        ? await navigateTreeRetainingCustomMessage(session.sessionManager, targetId, checkpointTail["parentId"], () => navigateTree(targetId, options))
-        : await navigateTree(targetId, options);
-      if (
-        activeEditableTargetParentId !== undefined
-        && !result.cancelled
-        && result.editorText === undefined
-        && result.summaryEntry === undefined
-        && session.sessionManager.getLeafId() === oldLeafId
-      ) {
-        // Supported Pi versions can return early when the target is already the
-        // leaf, before applying their user/custom-message edit semantics. Move
-        // to the target's parent and delegate again so Pi still owns editor-text
-        // extraction, agent-context rebuilding, and tree extension events.
-        setSessionTreeLeaf(session.sessionManager, activeEditableTargetParentId);
-        try {
-          result = await navigateTree(targetId, options);
-        } catch (error: unknown) {
-          session.sessionManager.branch(targetId);
-          throw error;
-        }
-        if (result.cancelled) session.sessionManager.branch(targetId);
-      }
+      const result = await this.treeNavigationDialogContext.run(
+        { session, treeNavigationId: activeTreeNavigationId },
+        async () => {
+          let navigationResult = retainCustomMessage
+            ? await navigateTreeRetainingCustomMessage(session.sessionManager, targetId, checkpointTail["parentId"], () => navigateTree(targetId, options))
+            : await navigateTree(targetId, options);
+          if (
+            activeEditableTargetParentId !== undefined
+            && !navigationResult.cancelled
+            && navigationResult.editorText === undefined
+            && navigationResult.summaryEntry === undefined
+            && session.sessionManager.getLeafId() === oldLeafId
+          ) {
+            // Supported Pi versions can return early when the target is already the
+            // leaf, before applying their user/custom-message edit semantics. Move
+            // to the target's parent and delegate again so Pi still owns editor-text
+            // extraction, agent-context rebuilding, and tree extension events.
+            setSessionTreeLeaf(session.sessionManager, activeEditableTargetParentId);
+            try {
+              navigationResult = await navigateTree(targetId, options);
+            } catch (error: unknown) {
+              session.sessionManager.branch(targetId);
+              throw error;
+            }
+            if (navigationResult.cancelled) session.sessionManager.branch(targetId);
+          }
+          return navigationResult;
+        },
+      );
       if (result.cancelled) {
         if (this.isCurrentActiveSession(session)) {
           this.publishActivity(session, result.aborted === true ? "branch summary aborted" : "tree navigation cancelled", "idle");
@@ -2997,6 +3044,7 @@ export class PiSessionService implements SessionRouteService {
       }
       throw error;
     } finally {
+      if (treeNavigationId !== undefined) this.invalidateTreeNavigation(session, treeNavigationId);
       this.treeNavigations.delete(session);
       if (this.isCurrentActiveSession(session)) {
         this.flushDeferredTreeNavigationWork(session);
@@ -3410,6 +3458,7 @@ export class PiSessionService implements SessionRouteService {
     const active = this.activeForRef(ref);
     if (active === undefined) return;
     const sessionId = active.runtime.session.sessionId;
+    this.invalidateTreeNavigation(active.runtime.session);
     this.clearCompactionPromptQueue(sessionId);
     clearSessionQueue(active.runtime.session);
     // Settle run-scoped dialogs now, at abort-request time: pi's agent loop
@@ -3568,6 +3617,8 @@ export class PiSessionService implements SessionRouteService {
   }
 
   private async closeActive(sessionId: string, notificationPolicy: NotificationClosePolicy = CLEAR_RUNTIME_NOTIFICATIONS): Promise<void> {
+    const activeSession = this.active.get(sessionId)?.runtime.session;
+    if (activeSession !== undefined) this.invalidateTreeNavigation(activeSession);
     // A session whose open is parked on a `session_start` dialog holds its
     // pending open until the dialog settles; settle it first so closing cannot
     // block behind the dialog timeout (which `0` makes infinite).
@@ -3901,6 +3952,7 @@ export class PiSessionService implements SessionRouteService {
       startupSignal?.throwIfAborted();
       runtime.setRebindSession(async (session) => {
         const priorGeneration = notificationGeneration;
+        this.invalidateTreeNavigation(boundSession);
         let candidateGeneration: SessionNotificationGeneration | undefined;
         try {
           await this.prepareUnreadRuntimeRebind(boundSession, session);

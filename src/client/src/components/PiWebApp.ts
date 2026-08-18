@@ -1,4 +1,4 @@
-import { LitElement, html, type TemplateResult } from "lit";
+import { LitElement, css, html, type TemplateResult } from "lit";
 import { customElement, query, state } from "lit/decorators.js";
 import { guard } from "lit/directives/guard.js";
 import { markdownWorkspaceContext, type WorkspaceFileOpenRequest } from "../formatting/workspaceLinks";
@@ -66,6 +66,7 @@ import { unreadSessionCount } from "./SessionList";
 import "./SessionCleanupDialog";
 import "./SessionTreeNavigator";
 import "./ChatView";
+import "./ExtensionDialogCard";
 import type { ChatView } from "./ChatView";
 import "./PromptEditor";
 import type { PromptEditor } from "./PromptEditor";
@@ -2085,11 +2086,36 @@ export class PiWebApp extends LitElement {
     return state.treeDialog === undefined ? null : html`
       <session-tree-navigator
         .tree=${state.treeDialog}
+        .pendingDialogs=${treeExtensionDialogs(state)}
+        .onAnswerDialog=${this.handleAnswerDialog}
+        .onCancelDialog=${this.handleCancelDialog}
         .onNavigate=${(targetId: string, summaryChoice: SessionTreeSummaryChoice) => this.navigateSessionTree(targetId, summaryChoice)}
         .onFork=${(entryId: string) => this.forkSessionTree(entryId)}
         .onAbort=${() => this.sessions.abortTreeNavigation()}
         .onCancel=${() => { this.closeSessionTreeNavigator(); }}
       ></session-tree-navigator>
+    `;
+  }
+
+  private renderTreeExtensionDialogOverlay(state: AppState) {
+    const dialog = treeBlockingExtensionDialog(state);
+    if (dialog === undefined) return null;
+    return html`
+      <modal-surface
+        class="tree-extension-dialog-overlay"
+        data-modal-host="tree-extension-dialog"
+        data-dialog-id=${dialog.dialogId}
+        .focusKey=${dialog.dialogId}
+        .selfPaintHost=${true}
+        .label=${"Pending extension dialog"}
+      >
+        <extension-dialog-card
+          class="tree-extension-dialog-card"
+          .dialog=${dialog}
+          .onAnswer=${this.handleAnswerDialog}
+          .onCancel=${this.handleCancelDialog}
+        ></extension-dialog-card>
+      </modal-surface>
     `;
   }
 
@@ -3517,7 +3543,7 @@ export class PiWebApp extends LitElement {
       this.notificationView = selectedNotificationView(state.selectedNotificationInbox);
     }
     return html`
-      <chat-view .contentRendering=${this.plugins.chatContentRendering} .machineId=${selectedMachineId(state)} @workspace-file-open=${this.handleWorkspaceFileOpen} .workspaceContext=${markdownWorkspaceContext(selectedMachineId(state), state.selectedWorkspace, session)} .sessionId=${session.id} .sessionCwd=${session.cwd} .onMessageAction=${this.handleMessageAction} .onDisplayedMessageAction=${this.handleDisplayedMessageAction} .messageActions=${this.plugins.getMessageActions(selectedMachineId(state))} .messageActionContext=${this.messageActionContext(state)} .messages=${state.messages} .messageStart=${state.messagePageStart} .messageEnd=${state.messagePageEnd} .messageTotal=${state.messagePageTotal} .hasMore=${state.messagePageStart > 0} .loadingMore=${state.isLoadingEarlierMessages} .isSendingPrompt=${state.sendingPrompts[session.id] === true} .isCompacting=${state.status?.isCompacting === true} .pendingMessageCount=${state.status?.pendingMessageCount ?? 0} .clientQueuedMessages=${state.clientQueuedSessionMessages[session.id] ?? this.emptyClientQueue} .status=${state.status} .onUseSuggestedInput=${session.archived === true ? undefined : this.handleUseSuggestedInput} .activity=${state.activity} .pendingAsk=${state.pendingAsk} .pendingDialogs=${state.pendingDialogs} .closedDialogs=${state.closedDialogs} .onAnswerDialog=${this.handleAnswerDialog} .onCancelDialog=${this.handleCancelDialog} .onDismissClosedDialog=${this.handleDismissClosedDialog} .askDraftSessionId=${machineSessionKey(selectedMachineId(state), session.id)} .onSubmitAsk=${this.handleSubmitAsk} .notificationInbox=${this.notificationView} .onClearServerQueue=${this.handleClearServerQueue} .onDismissWarning=${this.handleDismissWarning} .onDismissNotification=${this.handleDismissNotification} .onDismissAllNotifications=${this.handleDismissAllNotifications} .warningsVisible=${!this.sessionWarningVisibility.collapsed} .onToggleWarnings=${this.handleToggleWarnings} .onLoadMore=${this.handleLoadEarlierMessages}></chat-view>
+      <chat-view .contentRendering=${this.plugins.chatContentRendering} .machineId=${selectedMachineId(state)} @workspace-file-open=${this.handleWorkspaceFileOpen} .workspaceContext=${markdownWorkspaceContext(selectedMachineId(state), state.selectedWorkspace, session)} .sessionId=${session.id} .sessionCwd=${session.cwd} .onMessageAction=${this.handleMessageAction} .onDisplayedMessageAction=${this.handleDisplayedMessageAction} .messageActions=${this.plugins.getMessageActions(selectedMachineId(state))} .messageActionContext=${this.messageActionContext(state)} .messages=${state.messages} .messageStart=${state.messagePageStart} .messageEnd=${state.messagePageEnd} .messageTotal=${state.messagePageTotal} .hasMore=${state.messagePageStart > 0} .loadingMore=${state.isLoadingEarlierMessages} .isSendingPrompt=${state.sendingPrompts[session.id] === true} .isCompacting=${state.status?.isCompacting === true} .pendingMessageCount=${state.status?.pendingMessageCount ?? 0} .clientQueuedMessages=${state.clientQueuedSessionMessages[session.id] ?? this.emptyClientQueue} .status=${state.status} .onUseSuggestedInput=${session.archived === true ? undefined : this.handleUseSuggestedInput} .activity=${state.activity} .pendingAsk=${state.pendingAsk} .pendingDialogs=${chatExtensionDialogs(state)} .promotedDialogId=${treeBlockingExtensionDialog(state)?.dialogId} .closedDialogs=${state.closedDialogs} .onAnswerDialog=${this.handleAnswerDialog} .onCancelDialog=${this.handleCancelDialog} .onDismissClosedDialog=${this.handleDismissClosedDialog} .askDraftSessionId=${machineSessionKey(selectedMachineId(state), session.id)} .onSubmitAsk=${this.handleSubmitAsk} .notificationInbox=${this.notificationView} .onClearServerQueue=${this.handleClearServerQueue} .onDismissWarning=${this.handleDismissWarning} .onDismissNotification=${this.handleDismissNotification} .onDismissAllNotifications=${this.handleDismissAllNotifications} .warningsVisible=${!this.sessionWarningVisibility.collapsed} .onToggleWarnings=${this.handleToggleWarnings} .onLoadMore=${this.handleLoadEarlierMessages}></chat-view>
     `;
   }
 
@@ -3732,6 +3758,7 @@ export class PiWebApp extends LitElement {
         ></navigation-dialog>` : null}
         ${state.actionPaletteOpen ? html`<action-palette .actions=${this.getActions()} .onRun=${(action: AppAction) => { this.setState({ actionPaletteOpen: false }); this.runAction(action); }} .onCancel=${() => { this.setState({ actionPaletteOpen: false }); }}></action-palette>` : null}
         ${this.renderSessionTreeNavigator(state)}
+        ${this.renderTreeExtensionDialogOverlay(state)}
         ${state.projectDialogOpen ? html`<project-dialog .machineId=${selectedMachineId(state)} .onSubmit=${(path: string, create: boolean, trust: ProjectTrustChoice | undefined) => this.projects.addProject(path, create, trust)} .onCancel=${() => { this.setState({ projectDialogOpen: false }); }}></project-dialog>` : null}
         ${state.machineDialogOpen ? html`<machine-dialog .error=${state.error} .onSubmit=${(input: MachineDialogSubmit) => this.submitMachineDialog(input)} .onCancel=${() => { this.setState({ machineDialogOpen: false }); }}></machine-dialog>` : null}
         ${this.sessionCleanupDialog !== undefined ? html`<session-cleanup-dialog .preview=${this.sessionCleanupDialog.preview} .previewRequest=${this.sessionCleanupDialog.previewRequest} .result=${this.sessionCleanupDialog.result} .loading=${this.sessionCleanupDialog.loading === true} .running=${this.sessionCleanupDialog.running === true} .error=${this.sessionCleanupDialog.error ?? ""} .onPreview=${(request: SessionCleanupRequest) => { void this.previewSessionCleanup(request); }} .onRun=${(request: SessionCleanupRequest) => { void this.runSessionCleanup(request); }} .onClose=${() => { this.closeSessionCleanupDialog(); }}></session-cleanup-dialog>` : null}
@@ -3740,7 +3767,50 @@ export class PiWebApp extends LitElement {
     `;
   }
 
-  static override styles = appStyles;
+  static override styles = [appStyles, css`
+    .tree-extension-dialog-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      --modal-surface-place-items: center;
+      --modal-surface-backdrop-padding: 24px;
+    }
+    .tree-extension-dialog-overlay > extension-dialog-card {
+      width: min(720px, 100%);
+      max-height: 100%;
+      margin: 0;
+      overflow: auto;
+    }
+  `];
+}
+
+function treeExtensionDialogs(state: Pick<AppState, "treeDialog" | "pendingDialogs">): AppState["pendingDialogs"] {
+  return state.treeDialog === undefined
+    ? []
+    : state.pendingDialogs.filter((dialog) => dialog.treeNavigationId !== undefined);
+}
+
+function chatExtensionDialogs(state: Pick<AppState, "treeDialog" | "pendingDialogs">): AppState["pendingDialogs"] {
+  if (state.treeDialog === undefined) return state.pendingDialogs;
+  return state.pendingDialogs.filter((dialog) => dialog.treeNavigationId === undefined);
+}
+
+/** Old-daemon compatibility only: untagged records cannot carry semantic ownership. */
+const LEGACY_TREE_NAVIGATION_ACTIVITY_LABELS = new Set(["navigating session tree", "summarizing branch"]);
+
+function hasLegacyTreeNavigationActivity(state: Pick<AppState, "selectedSession" | "activity">): boolean {
+  const activity = state.activity;
+  return state.selectedSession !== undefined
+    && activity?.sessionId === state.selectedSession.id
+    && activity.phase === "active"
+    && LEGACY_TREE_NAVIGATION_ACTIVITY_LABELS.has(activity.label);
+}
+
+/** Best-effort old-server fallback; only the active navigation labels can promote an untagged record. */
+function treeBlockingExtensionDialog(state: Pick<AppState, "selectedSession" | "treeDialog" | "pendingDialogs" | "activity">): AppState["pendingDialogs"][number] | undefined {
+  if (state.selectedSession === undefined || state.treeDialog === undefined || !hasLegacyTreeNavigationActivity(state)) return undefined;
+  if (state.pendingDialogs.some((dialog) => dialog.treeNavigationId !== undefined)) return undefined;
+  return state.pendingDialogs[0];
 }
 
 function modelValueFromStatus(status: AppState["status"]): string | undefined {

@@ -1,11 +1,12 @@
 import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
-import type { SessionTreeForkResult, SessionTreeNavigateResult, SessionTreeNodeKind, SessionTreeSnapshot, SessionTreeSummaryChoice } from "../api";
+import type { PendingExtensionDialog, SessionTreeForkResult, SessionTreeNavigateResult, SessionTreeNodeKind, SessionTreeSnapshot, SessionTreeSummaryChoice } from "../api";
 import { SESSION_TREE_CUSTOM_INSTRUCTIONS_MAX_LENGTH } from "../../../shared/apiTypes";
 import { buildSessionTreeModel, initialSessionTreeSelection, toggleSessionTreeFold, transitionSessionTreeKey, validateSessionTreeSummaryChoice, visibleSessionTreeRows, type SessionTreeModel, type SessionTreeRow } from "../sessionTreeModel";
 // Side-effect import: registers <modal-surface> (a value import would be dropped
 // by esbuild under vitest because nothing from the module is referenced).
 import "./ModalSurface";
+import { ExtensionDialogCard, type ExtensionDialogAnswerCallback, type ExtensionDialogCancelCallback } from "./ExtensionDialogCard";
 
 const EMPTY_TREE: SessionTreeSnapshot = { nodes: [], activeLeafId: null, activePathIds: [] };
 const MAX_SESSION_TREE_VISUAL_DEPTH = 8;
@@ -40,6 +41,9 @@ const SESSION_TREE_KIND_PRESENTATION = {
 @customElement("session-tree-navigator")
 export class SessionTreeNavigator extends LitElement {
   @property({ attribute: false }) tree: SessionTreeSnapshot = EMPTY_TREE;
+  @property({ attribute: false }) pendingDialogs: PendingExtensionDialog[] = [];
+  @property({ attribute: false }) onAnswerDialog?: ExtensionDialogAnswerCallback;
+  @property({ attribute: false }) onCancelDialog?: ExtensionDialogCancelCallback;
   @property({ attribute: false }) onNavigate?: (targetId: string, summaryChoice: SessionTreeSummaryChoice) => Promise<SessionTreeNavigateResult>;
   @property({ attribute: false }) onFork?: (entryId: string) => Promise<SessionTreeForkResult>;
   @property({ attribute: false }) onAbort?: () => Promise<void>;
@@ -59,19 +63,36 @@ export class SessionTreeNavigator extends LitElement {
   private model: SessionTreeModel = buildSessionTreeModel(EMPTY_TREE);
   private pendingFocus: PendingFocus | undefined;
   private operationGeneration = 0;
+  private pendingDialogFocusId: string | undefined;
 
   protected override willUpdate(changedProperties: PropertyValues<this>): void {
     if (changedProperties.has("tree")) this.resetTree();
+    if (!changedProperties.has("pendingDialogs")) return;
+    const previous = changedProperties.get("pendingDialogs");
+    const previousId = Array.isArray(previous) && typeof previous[0]?.dialogId === "string" ? previous[0].dialogId : undefined;
+    const nextId = this.pendingDialogs[0]?.dialogId;
+    if (nextId !== undefined && nextId !== previousId) this.pendingDialogFocusId = nextId;
   }
 
   protected override updated(): void {
     const pendingFocus = this.pendingFocus;
-    if (pendingFocus === undefined) return;
-    this.pendingFocus = undefined;
-    if (pendingFocus === "tree") this.focusSelectedTreeItem();
-    else if (pendingFocus === "custom") this.renderRoot.querySelector<HTMLTextAreaElement>("#session-tree-custom-focus")?.focus();
-    else if (pendingFocus === "operation") this.renderRoot.querySelector<HTMLInputElement>("input[name='session-tree-operation']:checked")?.focus();
-    else this.renderRoot.querySelector<HTMLInputElement>("input[name='session-tree-summary']:checked")?.focus();
+    if (pendingFocus !== undefined) {
+      this.pendingFocus = undefined;
+      if (pendingFocus === "tree") this.focusSelectedTreeItem();
+      else if (pendingFocus === "custom") this.renderRoot.querySelector<HTMLTextAreaElement>("#session-tree-custom-focus")?.focus();
+      else if (pendingFocus === "operation") this.renderRoot.querySelector<HTMLInputElement>("input[name='session-tree-operation']:checked")?.focus();
+      else this.renderRoot.querySelector<HTMLInputElement>("input[name='session-tree-summary']:checked")?.focus();
+    }
+
+    const pendingDialogFocusId = this.pendingDialogFocusId;
+    if (pendingDialogFocusId === undefined) return;
+    this.pendingDialogFocusId = undefined;
+    const card = [...this.renderRoot.querySelectorAll<ExtensionDialogCard>("extension-dialog-card")]
+      .find((candidate) => candidate.dataset["dialogId"] === pendingDialogFocusId);
+    if (card === undefined) return;
+    void card.updateComplete.then(() => {
+      if (this.pendingDialogs[0]?.dialogId === pendingDialogFocusId) card.focusEntry();
+    });
   }
 
   override render(): TemplateResult {
@@ -90,9 +111,25 @@ export class SessionTreeNavigator extends LitElement {
           </div>
           <button class="close-button" ?disabled=${this.busy} title="Close session tree" aria-label="Close session tree" @click=${() => { this.onCancel?.(); }}>×</button>
         </header>
+        ${this.renderExtensionDialog()}
         ${this.step === "tree" ? this.renderTreeStep() : this.renderActionStep()}
         ${this.renderFooter()}
       </modal-surface>
+    `;
+  }
+
+  private renderExtensionDialog(): TemplateResult | null {
+    const dialog = this.pendingDialogs[0];
+    if (dialog === undefined) return null;
+    return html`
+      <div class="inline-extension-dialog">
+        <extension-dialog-card
+          data-dialog-id=${dialog.dialogId}
+          .dialog=${dialog}
+          .onAnswer=${this.onAnswerDialog}
+          .onCancel=${this.onCancelDialog}
+        ></extension-dialog-card>
+      </div>
     `;
   }
 
@@ -534,6 +571,7 @@ export class SessionTreeNavigator extends LitElement {
     .eyebrow { display: block; color: var(--pi-muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
     .close-button { width: 36px; height: 36px; margin-inline-start: auto; display: grid; place-items: center; border: 0; background: transparent; color: var(--pi-muted); padding: 0; font-size: 25px; }
     .close-button:not(:disabled):hover, .close-button:not(:disabled):focus-visible { color: var(--pi-text); background: var(--pi-surface-hover); }
+    .inline-extension-dialog { flex: 0 1 auto; min-height: 0; max-height: min(50dvh, 520px); overflow: auto; padding: 12px 18px 0; }
     .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
     .tree-step { display: flex; flex-direction: column; gap: 10px; padding: 14px max(18px, env(safe-area-inset-right)) 16px max(18px, env(safe-area-inset-left)); }
     .tree-intro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; color: var(--pi-muted); }

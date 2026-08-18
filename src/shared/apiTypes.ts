@@ -894,6 +894,8 @@ export interface PendingExtensionDialog {
   timeoutAt?: string;
   /** Opened while a run was in flight, so `agent_end` settles it as `"aborted"`. */
   runScoped: boolean;
+  /** Identifies the in-flight session-tree navigation that opened this dialog. */
+  treeNavigationId?: string;
 }
 
 /**

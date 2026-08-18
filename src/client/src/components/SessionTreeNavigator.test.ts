@@ -2,13 +2,14 @@
 
 import type { TemplateResult } from "lit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionTreeForkResult, SessionTreeNavigateResult, SessionTreeNodeKind, SessionTreeSnapshot, SessionTreeSummaryChoice } from "../api";
+import type { ExtensionDialogAnswer, PendingExtensionDialog, SessionTreeForkResult, SessionTreeNavigateResult, SessionTreeNodeKind, SessionTreeSnapshot, SessionTreeSummaryChoice } from "../api";
 // The modal-surface shell (focus on open, Escape/backdrop routing) is exercised
 // through real DOM interaction; keyboard state and hierarchy stay covered through
 // the pure sessionTreeModel, and TemplateResult extraction is limited to pointer
 // row/footer wiring in the method-level interaction tests.
 import { templateClickHandlerForText, templateEventHandlerNearMarker } from "../templateInspection.testSupport";
 import { deepActiveElement, dialogSurface, pressKey, settleRenderedDialog, surfaceBackdrop } from "./modalSurfaceTestSupport";
+import { ExtensionDialogCard } from "./ExtensionDialogCard";
 import { SessionTreeNavigator, sessionTreeEntryReturnsToEditor, sessionTreeKindPresentation, sessionTreeVisualDepth } from "./SessionTreeNavigator";
 
 type NavigateCallback = (targetId: string, summaryChoice: SessionTreeSummaryChoice) => Promise<SessionTreeNavigateResult>;
@@ -16,6 +17,29 @@ type ForkCallback = (entryId: string) => Promise<SessionTreeForkResult>;
 type VoidMethod = (this: SessionTreeNavigator) => void;
 type PromiseMethod = (this: SessionTreeNavigator) => Promise<void>;
 type SummaryModeMethod = (this: SessionTreeNavigator, mode: SessionTreeSummaryChoice["mode"]) => void;
+
+const ownedDialogCases = [
+  {
+    kind: "confirm",
+    answer: true,
+    overrides: {},
+  },
+  {
+    kind: "select",
+    answer: "one",
+    overrides: { kind: "select", options: ["one", "two"] },
+  },
+  {
+    kind: "input",
+    answer: "typed answer",
+    overrides: { kind: "input", placeholder: "Optional" },
+  },
+] as const satisfies readonly {
+  kind: PendingExtensionDialog["kind"];
+  answer: ExtensionDialogAnswer;
+  overrides: Partial<PendingExtensionDialog>;
+}[];
+
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -28,6 +52,50 @@ describe("session-tree-navigator modal surface", () => {
     const navigator = await mountNavigator();
 
     expect(deepActiveElement()).toBe(treeItem(navigator, "active"));
+  });
+
+  it.each(ownedDialogCases)(
+    "renders the first $kind dialog inline and forwards its callbacks",
+    async ({ answer, overrides }) => {
+      const dialog = openDialog("tree-dialog-1", "Choose a branch", {
+        treeNavigationId: "tree-1",
+        ...overrides,
+      });
+      const onAnswer = vi.fn();
+      const onCancel = vi.fn();
+      const navigator = await mountNavigator({ pendingDialogs: [dialog] });
+      navigator.onAnswerDialog = onAnswer;
+      navigator.onCancelDialog = onCancel;
+      await navigator.updateComplete;
+
+      const card = navigator.renderRoot.querySelector<ExtensionDialogCard>(
+        ".inline-extension-dialog > extension-dialog-card"
+      );
+      expect(card).toBeInstanceOf(ExtensionDialogCard);
+      expect(card?.dialog).toBe(dialog);
+      void card?.onAnswer?.("tree-dialog-1", answer);
+      void card?.onCancel?.("tree-dialog-1");
+      expect(onAnswer).toHaveBeenCalledWith("tree-dialog-1", answer);
+      expect(onCancel).toHaveBeenCalledWith("tree-dialog-1");
+    }
+  );
+
+  it("focuses the replacement dialog and keeps long select choices reachable", async () => {
+    const first = openDialog("tree-dialog-1", "Choose a branch", { kind: "select", options: ["one", "two"], treeNavigationId: "tree-1" });
+    const second = openDialog("tree-dialog-2", "Choose a long branch", { kind: "select", options: Array.from({ length: 24 }, (_, index) => `option-${String(index)}`), treeNavigationId: "tree-1" });
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const navigator = await mountNavigator({ pendingDialogs: [first] });
+    await settleRenderedDialog(navigator);
+    scrollIntoView.mockClear();
+    navigator.pendingDialogs = [second];
+    await settleRenderedDialog(navigator);
+
+    const card = navigator.renderRoot.querySelector<ExtensionDialogCard>(".inline-extension-dialog > extension-dialog-card");
+    expect(card?.dialog).toBe(second);
+    expect(card?.renderRoot.querySelectorAll(".option-button")).toHaveLength(24);
+    expect(deepActiveElement()).toBe(card?.renderRoot.querySelector(".option-button"));
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 
   it("focuses the close button when opened with an empty tree", async () => {
@@ -615,6 +683,7 @@ describe("session-tree-navigator display helpers", () => {
 
 interface MountedNavigatorProps {
   tree?: SessionTreeSnapshot;
+  pendingDialogs?: PendingExtensionDialog[];
   onNavigate?: NavigateCallback;
   onFork?: ForkCallback;
   onAbort?: () => Promise<void>;
@@ -625,6 +694,7 @@ async function mountNavigator(props: MountedNavigatorProps = {}): Promise<Sessio
   const element = document.createElement("session-tree-navigator");
   if (!(element instanceof SessionTreeNavigator)) throw new Error("session-tree-navigator element was not upgraded");
   element.tree = props.tree ?? tree();
+  element.pendingDialogs = props.pendingDialogs ?? [];
   element.onNavigate = props.onNavigate ?? (() => Promise.resolve({ cancelled: false }));
   if (props.onFork !== undefined) element.onFork = props.onFork;
   if (props.onAbort !== undefined) element.onAbort = props.onAbort;
@@ -645,6 +715,17 @@ function renderedTree(navigator: SessionTreeNavigator): Element | null {
 
 function backdropPress(navigator: SessionTreeNavigator): void {
   surfaceBackdrop(navigator).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, composed: true }));
+}
+
+function openDialog(dialogId: string, title: string, overrides: Partial<PendingExtensionDialog> = {}): PendingExtensionDialog {
+  return {
+    dialogId,
+    kind: "confirm",
+    title,
+    askedAt: "2026-07-27T10:00:00.000Z",
+    runScoped: false,
+    ...overrides,
+  };
 }
 
 function tree(): SessionTreeSnapshot {

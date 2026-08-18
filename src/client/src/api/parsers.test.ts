@@ -1153,6 +1153,39 @@ describe("API parsers", () => {
     ]);
   });
 
+  const ownershipCases = [
+    {
+      label: "tagged",
+      dialog: { ...confirmDialogWire(), treeNavigationId: "tree-1" },
+      expectedTreeNavigationId: "tree-1",
+    },
+    {
+      label: "legacy",
+      dialog: confirmDialogWire(),
+      expectedTreeNavigationId: undefined,
+    },
+  ] as const satisfies readonly {
+    label: string;
+    dialog: ReturnType<typeof confirmDialogWire> & {
+      treeNavigationId?: string;
+    };
+    expectedTreeNavigationId: string | undefined;
+  }[];
+
+  it.each(ownershipCases)(
+    "parses tree navigation ownership for $label dialogs",
+    ({ dialog, expectedTreeNavigationId }) => {
+      const parsed = parseSessionStatus({
+        ...statusWire(),
+        pendingDialogs: [dialog],
+      });
+
+      expect(parsed.pendingDialogs?.[0]?.treeNavigationId).toBe(
+        expectedTreeNavigationId
+      );
+    }
+  );
+
   it("omits pending dialogs entirely when the field is absent", () => {
     expect(parseSessionStatus(statusWire()).pendingDialogs).toBeUndefined();
   });

@@ -7,6 +7,7 @@ import type { SessionTreeNavigateRequest, SessionTreeSummaryChoice } from "../..
 import { WorkspaceActivityService } from "../activity/workspaceActivityService.js";
 import { createPiSessionManagerGateway } from "./piSessionManagerGateway.js";
 import { PiSessionService, type PiAgentSession, type PiSessionManager, type PiSessionServiceDependencies } from "./piSessionService.js";
+import { PendingExtensionDialogStore } from "./pendingExtensionDialogStore.js";
 import { CapturingSessionEventHub, emptyArchiveStore, fakeRuntime, fakeSessionManager, runtimeCreator, sessionGateway, sessionRecord, sessionRef, testModel, testModelRuntime, type TestSession } from "./piSessionService.testSupport.js";
 import type { ProjectableSessionTreeNode } from "./sessionTreeProjection.js";
 
@@ -837,6 +838,27 @@ describe("PiSessionService session-tree fork-from-entry", () => {
     await service.dispose();
   });
 
+  // Boundary invariant: only `navigateTree()` may assign tree-navigation
+  // ownership; dialogs opened by `forkFromTree()` remain generic.
+
+  it("keeps fork dialogs outside tree-navigation ownership", async () => {
+    const store = new PendingExtensionDialogStore({ createDialogId: () => "fork-dialog" });
+    const { service, fake } = treeHarness({}, {}, { pendingExtensionDialogStore: store });
+    await service.status(sessionRef(SESSION_ID));
+    const ui = fake.session.extensionRunner.getUIContext();
+    fake.runtime.fork = () => {
+      void ui.confirm("Fork confirmation", "Continue?");
+      return Promise.resolve({ cancelled: false });
+    };
+
+    await expect(service.forkFromTree(sessionRef(SESSION_ID), forkRequest())).resolves.toMatchObject({ cancelled: false });
+    const dialog = store.pendingDialogs(SESSION_ID)[0];
+    if (dialog === undefined) throw new Error("fork dialog was not opened");
+    expect(dialog.treeNavigationId).toBeUndefined();
+    await expect(service.cancelDialog(sessionRef(SESSION_ID), dialog.dialogId)).resolves.toMatchObject({ result: "closed" });
+    await service.dispose();
+  });
+
   it("reports cancellation without forked session metadata", async () => {
     const fork = vi.fn(() => Promise.resolve({ cancelled: true }));
     const { service, fake, hub } = treeHarness();
@@ -957,5 +979,146 @@ describe("PiSessionService session-tree fork-from-entry", () => {
     expect(fork).toHaveBeenCalledTimes(2);
 
     await service.dispose();
+  });
+});
+
+describe("PiSessionService tree-navigation dialog ownership", () => {
+  function treeUi(fakeRef: { session: TestSession | undefined }) {
+    const session = fakeRef.session;
+    if (session === undefined) throw new Error("test session was not initialized");
+    return session.extensionRunner.getUIContext();
+  }
+
+  function dialogStore(): PendingExtensionDialogStore {
+    let nextId = 0;
+    return new PendingExtensionDialogStore({
+      createDialogId: () => {
+        nextId += 1;
+        return `tree-dialog-${String(nextId)}`;
+      },
+    });
+  }
+
+  it("shares one id across sequential hook dialogs and changes it for the next navigation", async () => {
+    const fakeRef: { session: TestSession | undefined } = { session: undefined };
+    const navigateTree = vi.fn<NavigateTree>(async () => {
+      const ui = treeUi(fakeRef);
+      await ui.confirm("Before tree", "Continue?");
+      await ui.input("Tree note", "Optional");
+      return { cancelled: false };
+    });
+    const store = dialogStore();
+    const harness = treeHarness({}, { navigateTree }, { pendingExtensionDialogStore: store });
+    fakeRef.session = harness.fake.session;
+
+    const firstNavigation = harness.service.navigateTree(sessionRef(SESSION_ID), navigationRequest());
+    await vi.waitFor(() => { expect(store.pendingDialogs(SESSION_ID)).toHaveLength(1); });
+    const firstDialog = store.pendingDialogs(SESSION_ID)[0];
+    if (firstDialog?.treeNavigationId === undefined) throw new Error("first tree dialog was untagged");
+    await harness.service.answerDialog(sessionRef(SESSION_ID), firstDialog.dialogId, true);
+    await vi.waitFor(() => { expect(store.pendingDialogs(SESSION_ID)).toHaveLength(1); });
+    const secondDialog = store.pendingDialogs(SESSION_ID)[0];
+    expect(secondDialog?.treeNavigationId).toBe(firstDialog.treeNavigationId);
+    await harness.service.answerDialog(sessionRef(SESSION_ID), secondDialog?.dialogId ?? "missing", "done");
+    await expect(firstNavigation).resolves.toEqual({ cancelled: false });
+
+    const secondNavigation = harness.service.navigateTree(sessionRef(SESSION_ID), navigationRequest());
+    await vi.waitFor(() => { expect(store.pendingDialogs(SESSION_ID)).toHaveLength(1); });
+    const laterDialog = store.pendingDialogs(SESSION_ID)[0];
+    if (laterDialog === undefined) throw new Error("later tree dialog was not opened");
+    expect(laterDialog.treeNavigationId).toBeDefined();
+    expect(laterDialog.treeNavigationId).not.toBe(firstDialog.treeNavigationId);
+    await harness.service.answerDialog(sessionRef(SESSION_ID), laterDialog.dialogId, true);
+    await vi.waitFor(() => { expect(store.pendingDialogs(SESSION_ID)).toHaveLength(1); });
+    const laterInput = store.pendingDialogs(SESSION_ID)[0];
+    if (laterInput === undefined) throw new Error("later input dialog was not opened");
+    await harness.service.answerDialog(sessionRef(SESSION_ID), laterInput.dialogId, "done");
+    await expect(secondNavigation).resolves.toEqual({ cancelled: false });
+    await harness.service.dispose();
+  });
+
+  it("invalidates detached tree context before final cleanup", async () => {
+    const fakeRef: { session: TestSession | undefined } = { session: undefined };
+    const continuation = deferred<boolean | string | undefined>();
+    const openedTitles: string[] = [];
+    const navigateTree = vi.fn<NavigateTree>(() => {
+      const ui = treeUi(fakeRef);
+      const first = ui.confirm("Before tree", "Continue?");
+      openedTitles.push("Before tree");
+      void first.then(async () => {
+        const second = await ui.confirm("After tree", "Continue again?");
+        openedTitles.push("After tree");
+        continuation.resolve(second);
+      });
+      return Promise.resolve({ cancelled: false });
+    });
+    const store = dialogStore();
+    const harness = treeHarness({}, { navigateTree }, { pendingExtensionDialogStore: store });
+    fakeRef.session = harness.fake.session;
+
+    await expect(harness.service.navigateTree(sessionRef(SESSION_ID), navigationRequest())).resolves.toEqual({ cancelled: false });
+    await expect(continuation.promise).resolves.toBe(false);
+    expect(openedTitles).toEqual(["Before tree", "After tree"]);
+    expect(harness.hub.sessionEvents.filter(({ event }) => event.type === "dialog.opened")).toHaveLength(1);
+    expect(store.pendingDialogs(SESSION_ID)).toEqual([]);
+    await harness.service.dispose();
+  });
+
+  it("leaves a concurrent dialog unowned while the tree hook is waiting", async () => {
+    const fakeRef: { session: TestSession | undefined } = { session: undefined };
+    const navigateTree = vi.fn<NavigateTree>(async () => {
+      const ui = treeUi(fakeRef);
+      await ui.confirm("Before tree", "Continue?");
+      return { cancelled: false };
+    });
+    const store = dialogStore();
+    const harness = treeHarness({}, { navigateTree }, { pendingExtensionDialogStore: store });
+    fakeRef.session = harness.fake.session;
+
+    const navigation = harness.service.navigateTree(sessionRef(SESSION_ID), navigationRequest());
+    await vi.waitFor(() => { expect(store.pendingDialogs(SESSION_ID)).toHaveLength(1); });
+    const owner = store.pendingDialogs(SESSION_ID)[0];
+    if (owner?.treeNavigationId === undefined) throw new Error("tree dialog was untagged");
+    const unrelated = treeUi(fakeRef).input("Idle note", "Optional");
+    await vi.waitFor(() => { expect(store.pendingDialogs(SESSION_ID)).toHaveLength(2); });
+    const pending = store.pendingDialogs(SESSION_ID);
+    expect(pending.find((dialog) => dialog.dialogId !== owner.dialogId)?.treeNavigationId).toBeUndefined();
+
+    await harness.service.answerDialog(sessionRef(SESSION_ID), owner.dialogId, true);
+    await expect(navigation).resolves.toEqual({ cancelled: false });
+    await expect(harness.service.cancelDialog(sessionRef(SESSION_ID), pending[1]?.dialogId ?? "missing")).resolves.toMatchObject({ result: "closed" });
+    await expect(unrelated).resolves.toBeUndefined();
+    await harness.service.dispose();
+  });
+
+  it("invalidates detached tree context before abort cleanup and preserves stale answers", async () => {
+    const fakeRef: { session: TestSession | undefined } = { session: undefined };
+    const secondDialog = deferred<boolean | string | undefined>();
+    const navigateTree = vi.fn<NavigateTree>(async () => {
+      const ui = treeUi(fakeRef);
+      await ui.confirm("Before tree", "Continue?");
+      secondDialog.resolve(await ui.confirm("After tree", "Continue again?"));
+      return { cancelled: false };
+    });
+    const store = dialogStore();
+    const abort = vi.fn(() => {
+      expect(store.pendingDialogs(SESSION_ID)).toEqual([]);
+      return Promise.resolve();
+    });
+    const harness = treeHarness({}, { navigateTree, abort }, { pendingExtensionDialogStore: store });
+    fakeRef.session = harness.fake.session;
+
+    const navigation = harness.service.navigateTree(sessionRef(SESSION_ID), navigationRequest());
+    await vi.waitFor(() => { expect(store.pendingDialogs(SESSION_ID)).toHaveLength(1); });
+    const dialog = store.pendingDialogs(SESSION_ID)[0];
+    if (dialog === undefined) throw new Error("tree dialog was not opened");
+    await harness.service.abort(sessionRef(SESSION_ID));
+    expect(abort).toHaveBeenCalledOnce();
+    await expect(navigation).resolves.toEqual({ cancelled: false });
+    await expect(secondDialog.promise).resolves.toBe(false);
+    expect(harness.hub.sessionEvents.filter(({ event }) => event.type === "dialog.opened")).toHaveLength(1);
+    expect(store.pendingDialogs(SESSION_ID)).toEqual([]);
+    await expect(harness.service.answerDialog(sessionRef(SESSION_ID), dialog.dialogId, true)).resolves.toMatchObject({ result: "stale" });
+    await harness.service.dispose();
   });
 });

@@ -1,4 +1,4 @@
-import { LitElement, css, html, nothing, type TemplateResult } from "lit";
+import { LitElement, css, html, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { customElement, property, query } from "lit/decorators.js";
 import { deepActiveElement, focusElement, isHiddenOrInertInComposedTree, registerRenderedModal, type RenderedModalRegistration } from "./modalLayerRegistry";
 
@@ -38,6 +38,10 @@ export class ModalSurface extends LitElement {
   @property({ attribute: false }) initialFocus?: string;
   /** Accessible name applied as `aria-label` on the dialog section. */
   @property({ attribute: false }) label?: string;
+  /** Use this element as the modal registry's paint host when its shadow host is not the positioned layer. */
+  @property({ attribute: false }) selfPaintHost = false;
+  /** Stable content identity that requests focus entry when a host is reused. */
+  @property({ attribute: false }) focusKey?: string;
 
   @query("section") private section?: HTMLElement;
 
@@ -68,6 +72,16 @@ export class ModalSurface extends LitElement {
 
   protected override firstUpdated(): void {
     this.focusDialog();
+  }
+
+  protected override updated(changedProperties: PropertyValues<this>): void {
+    if (!changedProperties.has("focusKey")) return;
+    // The dialog card updates after its reused surface. Wait for that render so
+    // a control removed by the replacement cannot steal focus back out of the
+    // modal after this entry request.
+    queueMicrotask(() => {
+      if (this.isConnected) this.focusDialog();
+    });
   }
 
   /**
@@ -247,6 +261,7 @@ function flattenedChildElements(parent: Element | ShadowRoot): Element[] {
 }
 
 function modalLayerHost(surface: ModalSurface): HTMLElement {
+  if (surface.selfPaintHost) return surface;
   const root = surface.getRootNode();
   return root instanceof ShadowRoot && root.host instanceof HTMLElement ? root.host : surface;
 }

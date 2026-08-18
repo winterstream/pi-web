@@ -117,6 +117,20 @@ export class ExtensionDialogCard extends LitElement {
     this.syncCountdownTimer();
   }
 
+  /** Enter keyboard focus at the first control in an open dialog. */
+  focusEntry(): void {
+    if (this.dialog === undefined) return;
+    const selector = this.dialog.kind === "input"
+      ? ".dialog-input"
+      : this.dialog.kind === "select"
+        ? ".option-button"
+        : ".primary-action, .secondary-action";
+    const target = this.renderRoot.querySelector<HTMLElement>(selector);
+    if (target === null) return;
+    target.focus();
+    target.scrollIntoView({ block: "nearest" });
+  }
+
   override render(): TemplateResult | null {
     if (this.outcome !== undefined) return this.renderClosed(this.outcome);
     if (this.dialog !== undefined) return this.renderOpen(this.dialog);
